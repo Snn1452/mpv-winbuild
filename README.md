@@ -1,31 +1,39 @@
 # mpv-winbuild
 
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/zhongfly/mpv-winbuild/mpv.yml?branch=main&cacheSeconds=1800)](https://github.com/zhongfly/mpv-winbuild/actions)
-[![releases](https://img.shields.io/github/v/release/zhongfly/mpv-winbuild?cacheSeconds=1800)](https://github.com/zhongfly/mpv-winbuild/releases/latest)
-[![downloads](https://img.shields.io/github/downloads/zhongfly/mpv-winbuild/total?cacheSeconds=1800)](https://github.com/zhongfly/mpv-winbuild/releases)
+[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/Snn1452/mpv-winbuild/mpv.yml?branch=main&cacheSeconds=1800)](https://github.com/Snn1452/mpv-winbuild/actions)
+[![releases](https://img.shields.io/github/v/release/Snn1452/mpv-winbuild?cacheSeconds=1800)](https://github.com/Snn1452/mpv-winbuild/releases/latest)
+[![downloads](https://img.shields.io/github/downloads/Snn1452/mpv-winbuild/total?cacheSeconds=1800)](https://github.com/Snn1452/mpv-winbuild/releases)
 
-Use Github Action to build mpv for Windows with latest commit.
+Build the Windows mpv packages from the current upstream mpv commit, with DTS Core encoding support.
 
-Based on <https://github.com/shinchiro/mpv-winbuild-cmake>.
+Based on <https://github.com/zhongfly/mpv-winbuild> and <https://github.com/shinchiro/mpv-winbuild-cmake>.
 
-## Auto-Builds
+## Manual builds
 
-Checks the mpv repository every hour for updates. If there is an update and it is relevant to the windows build, it will automatically run the compilation and **release it on success**.
+Every commit pushed to `main` automatically starts a build. You can also start or rerun one manually through **Actions → MPV → Run workflow**. There are no scheduled builds and no builds triggered directly by upstream mpv pushes.
 
-This repo only provides 64-bit version. If you need a 32-bit version, you can fork this repo and run `MPV` workflow by yourself.
+At the start of each run, the workflow resolves the current `master` commit from the official [mpv-player/mpv](https://github.com/mpv-player/mpv) repository. It records the full SHA and uses that same immutable commit for the DTS patch preflight, source checkout, CMake build, summary, and release notes. **You do not need to enter or update a SHA.**
+
+The defaults are **64bit-v3** and **clang**. Leave **Publish a release** disabled for a test build, or enable it to publish the resulting packages.
+
+The DTS patch and Windows build recipe are maintained in this repository. No separate mpv fork needs to be kept in sync. The workflow checks the DTS patch, the toolchain source preparation and all toolchain patches before restoring large build caches; if any check fails, it stops before compilation.
+
+Dependency downloads are retried once and fail early if still unavailable. Compiler, Rust, source and build caches are saved after failed runs too (unless cache saving is disabled), allowing manual retries to resume completed work.
+
+The build infrastructure is pinned to [`shinchiro/mpv-winbuild-cmake@75033c1`](https://github.com/shinchiro/mpv-winbuild-cmake/commit/75033c1e5b207aee88d0c44a5839331ba64dfb5d), so its CMake patch and toolchain recipe remain reproducible until this pin is deliberately updated.
+
+The package layout is pinned to [`zhongfly/mpv-packaging@2f17ff1`](https://github.com/zhongfly/mpv-packaging/commit/2f17ff1730874711e3bc89fb97a4e75eb0322dec); the build script downloads that exact archive and keeps the upstream `mpv-packaging-master` directory name expected by Zhongfly's packaging steps.
+
+The default output is the standard GPL `mpv-dev-x86_64-v3` package, including `libmpv-2.dll`, its import library, and public headers. The build uses the x86-64-v3 target and Clang toolchain.
 
 > [!NOTE]
 > `mpv-dev-xxxx.7z` is libmpv, including the `libmpv-2.dll` file.
 >
-> Some media players based on libmpv use `libmpv-2.dll` or `mpv-2.dll`.You can upgrade their libmpv by overwriting this dll.
->
-> `mpv-dev-lgpl-xxxx.7z` is libmpv under LGPLv2.1+ license, which disables LGPLv2.1+ incompatible packages and statically links to ffmpeg under LGPLv3.
-> 
-> I'm not a lawyer and can't guarantee that I've disabled all LGPL-incompatible packages, use at your own risk.
+> Some media players based on libmpv use `libmpv-2.dll` or `mpv-2.dll`. You can upgrade their libmpv by overwriting this DLL, provided the consuming application uses a compatible libmpv API.
 
 ### Release Retention Policy
 
--   The last 30 days of builds will be retained.
+- The cleanup workflow is manual and can retain the last 30 days of workflow runs.
 
 ## Information about packages
 

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -x
+set -e
 
 main() {
     gitdir=$(pwd)
@@ -62,7 +63,10 @@ build() {
     fi
     cmake -Wno-dev --fresh -DTARGET_ARCH=$arch-w64-mingw32 $gcc_arch -DCOMPILER_TOOLCHAIN=$compiler "${clang_option[@]}" $extra_option -DENABLE_CCACHE=ON -DSINGLE_SOURCE_LOCATION=$srcdir -DRUSTUP_LOCATION=$buildroot/install_rustup -G Ninja -H$gitdir -B$buildroot/build$bit
 
-    ninja -C $buildroot/build$bit download || true
+    if ! ninja -C "$buildroot/build$bit" download; then
+        echo "Dependency download failed; retrying once..." >&2
+        ninja -C "$buildroot/build$bit" download
+    fi
 
     if [ "$compiler" == "gcc" ] && [ ! -f "$buildroot/build$bit/install/bin/cross-gcc" ]; then
         ninja -C $buildroot/build$bit gcc && rm -rf $buildroot/build$bit/toolchain
@@ -86,7 +90,7 @@ build() {
         exit 1
     fi
     
-    ninja -C $buildroot/build$bit cargo-clean
+    ninja -C "$buildroot/build$bit" cargo-clean || echo "Warning: cargo cache cleanup failed; build output is already ready." >&2
 }
 
 zip() {
@@ -110,18 +114,25 @@ zip() {
 }
 
 download_mpv_package() {
-    local package_url="https://codeload.github.com/zhongfly/mpv-packaging/zip/master"
+    local package_commit="2f17ff1730874711e3bc89fb97a4e75eb0322dec"
+    local package_dir="mpv-packaging-${package_commit}"
+    local package_url="https://codeload.github.com/zhongfly/mpv-packaging/zip/${package_commit}"
+
     if [ -e mpv-packaging.zip ]; then
-        echo "Package exists. Check if it is newer.."
-        remote_commit=$(git ls-remote https://github.com/zhongfly/mpv-packaging.git master | awk '{print $1;}')
+        echo "Package exists. Check pinned revision.."
         local_commit=$(unzip -z mpv-packaging.zip | tail +2)
-        if [ "$remote_commit" != "$local_commit" ]; then
-            wget -qO mpv-packaging.zip $package_url
+        if [ "$package_commit" != "$local_commit" ]; then
+            wget -qO mpv-packaging.zip "$package_url"
         fi
     else
-        wget -qO mpv-packaging.zip $package_url
+        wget -qO mpv-packaging.zip "$package_url"
     fi
+
     unzip -o mpv-packaging.zip
+    if [ -d "$package_dir" ]; then
+        rm -rf mpv-packaging-master
+        mv "$package_dir" mpv-packaging-master
+    fi
 }
 
 prepare() {

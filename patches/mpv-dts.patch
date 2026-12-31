@@ -1,0 +1,491 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -66,5 +66,6 @@
+     'audio/filter/af_drop.c',
+     'audio/filter/af_format.c',
+     'audio/filter/af_lavcac3enc.c',
++    'audio/filter/af_lavcdtsenc.c',
+     'audio/filter/af_lavfi_tempo.c',
+     'audio/filter/af_scaletempo.c',
+diff --git a/filters/user_filters.c b/filters/user_filters.c
+--- a/filters/user_filters.c
++++ b/filters/user_filters.c
+@@ -41,5 +41,6 @@
+     &af_rubberband,
+ #endif
+     &af_lavcac3enc,
++    &af_lavcdtsenc,
+     &af_drop,
+ };
+diff --git a/filters/user_filters.h b/filters/user_filters.h
+--- a/filters/user_filters.h
++++ b/filters/user_filters.h
+@@ -26,5 +26,6 @@
+ extern const struct mp_user_filter_entry af_format;
+ extern const struct mp_user_filter_entry af_rubberband;
+ extern const struct mp_user_filter_entry af_lavcac3enc;
++extern const struct mp_user_filter_entry af_lavcdtsenc;
+ extern const struct mp_user_filter_entry af_drop;
+ 
+diff --git a/DOCS/man/af.rst b/DOCS/man/af.rst
+--- a/DOCS/man/af.rst
++++ b/DOCS/man/af.rst
+@@ -62,5 +62,30 @@
+     ``encoder=<name>``
+         Select the libavcodec encoder used. Currently, this should be an AC-3
+         encoder, and using another codec will fail horribly.
++
++``lavcdtsenc[=options]``
++    Encode audio to DTS Core at runtime using FFmpeg's experimental DCA encoder.
++    Supports up to 5.1 channels at 48 kHz. The filter outputs DTS type-I IEC 61937
++    bursts for S/PDIF output. Enable ``--audio-spdif=dts`` to allow DTS bitstream
++    output. Input is converted to the encoder's required 32-bit signed integer
++    format and 48 kHz sample rate.
++
++    ``bitrate=<rate>``
++        DTS Core target bitrate in kbit/s. Supported values are 768, 896, 1024,
++        1152, 1280, 1344, 1408, 1411.2, 1472, and 1536. The default is 1536.
++        The 1536-kbit/s DTS rate index is encoded with a 1509-kbit/s frame
++        budget. FFmpeg aligns this to a 2012-byte frame, leaving 28 bytes for
++        padding after the 8-byte preamble in the 2048-byte IEC 61937 type-I burst.
++
++    ``pcmr=<bits>``
++        Declare the source PCM quantization resolution in the DTS frame header.
++        Valid values are 16, 20, and 24. The default is 24. This controls the
++        PCMR metadata field; it does not change the encoder's lossy quantization
++        or make DTS Core lossless. Choose the value that matches the source PCM.
++
++    ``minch=<n>``
++        Pass audio with fewer than ``<n>`` channels through without encoding
++        (default: 3).
++
+ 
+ ``format=format:srate:channels:out-srate:out-channels``
+diff --git a/audio/filter/af_lavcdtsenc.c b/audio/filter/af_lavcdtsenc.c
+new file mode 100644
+--- /dev/null
++++ b/audio/filter/af_lavcdtsenc.c
+@@ -0,0 +1,422 @@
++/*
++ * Audio filter for runtime DTS Core encoding with libavcodec.
++ *
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++
++#include <libavcodec/avcodec.h>
++#include <libavutil/bswap.h>
++#include <libavutil/intreadwrite.h>
++
++#include "config.h"
++
++#include "audio/aframe.h"
++#include "audio/chmap_avchannel.h"
++#include "audio/chmap_sel.h"
++#include "audio/fmt-conversion.h"
++#include "audio/format.h"
++#include "common/av_common.h"
++#include "common/common.h"
++#include "filters/f_autoconvert.h"
++#include "filters/f_utils.h"
++#include "filters/filter_internal.h"
++#include "filters/user_filters.h"
++#include "options/m_option.h"
++#include "misc/lavc_compat.h"
++
++#define DTS_FRAME_SIZE 512
++#define DTS_BURST_SIZE (DTS_FRAME_SIZE * 4)
++#define DTS_BURST_HEADER_SIZE 8
++#define DTS_BD_CORE_ENCODER_BIT_RATE 1509000
++
++struct f_opts {
++    int bit_rate;
++    int pcmr;
++    int min_channel_num;
++};
++
++struct priv {
++    struct f_opts *opts;
++
++    struct mp_pin *in_pin;
++    struct mp_aframe *cur_format;
++    struct mp_aframe *in_frame;
++    struct mp_aframe_pool *out_pool;
++
++    const struct AVCodec *lavc_acodec;
++    struct AVCodecContext *lavc_actx;
++    AVPacket *lavc_pkt;
++};
++
++static void reset_encoder(struct priv *s)
++{
++    mp_aframe_reset(s->cur_format);
++    if (s->lavc_pkt)
++        av_packet_unref(s->lavc_pkt);
++    avcodec_free_context(&s->lavc_actx);
++}
++
++static bool reinit(struct mp_filter *f)
++{
++    struct priv *s = f->priv;
++
++    reset_encoder(s);
++
++    int format = mp_aframe_get_format(s->in_frame);
++    int rate = mp_aframe_get_rate(s->in_frame);
++    struct mp_chmap chmap = {0};
++    mp_aframe_get_chmap(s->in_frame, &chmap);
++
++    s->lavc_actx = avcodec_alloc_context3(s->lavc_acodec);
++    if (!s->lavc_actx) {
++        MP_ERR(f, "DTS encoder: couldn't allocate codec context.\n");
++        return false;
++    }
++
++    s->lavc_actx->sample_fmt = af_to_avformat(format);
++    mp_chmap_to_av_layout(&s->lavc_actx->ch_layout, &chmap);
++    s->lavc_actx->sample_rate = rate;
++    s->lavc_actx->bit_rate = s->opts->bit_rate;
++
++    // FFmpeg's DCA encoder is marked experimental.
++    s->lavc_actx->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
++
++    if (avcodec_open2(s->lavc_actx, s->lavc_acodec, NULL) < 0) {
++        MP_ERR(f, "DTS encoder: couldn't open DCA encoder (%d Hz, %d bps).\n",
++               rate, s->opts->bit_rate);
++        return false;
++    }
++
++    if (s->lavc_actx->frame_size != DTS_FRAME_SIZE) {
++        MP_ERR(f, "DTS encoder returned an unsupported frame size (%d samples).\n",
++               s->lavc_actx->frame_size);
++        return false;
++    }
++
++    mp_aframe_config_copy(s->cur_format, s->in_frame);
++    return true;
++}
++
++static void af_lavcdtsenc_reset(struct mp_filter *f)
++{
++    struct priv *s = f->priv;
++
++    // DCA keeps subband history between frames. A seek or stream
++    // reconfiguration must start with a fresh encoder context.
++    TA_FREEP(&s->in_frame);
++    reset_encoder(s);
++}
++
++static void af_lavcdtsenc_destroy(struct mp_filter *f)
++{
++    struct priv *s = f->priv;
++
++    af_lavcdtsenc_reset(f);
++    av_packet_free(&s->lavc_pkt);
++}
++
++static void swap_16(uint16_t *ptr, size_t size)
++{
++    for (size_t n = 0; n < size; n++)
++        ptr[n] = av_bswap16(ptr[n]);
++}
++
++static bool set_source_pcm_resolution(AVPacket *pkt, int bits)
++{
++    int code;
++
++    switch (bits) {
++    case 16: code = 0; break;
++    case 20: code = 2; break;
++    case 24: code = 6; break;
++    default: return false;
++    }
++
++    // The DTS core PCMR field starts at bit 95 and crosses bytes 11 and 12.
++    // FFmpeg's DCA encoder currently hardcodes PCMR=16 although it accepts S32.
++    if (pkt->size < 13 || AV_RB32(pkt->data) != 0x7FFE8001)
++        return false;
++
++    pkt->data[11] = (pkt->data[11] & 0xFE) | (code >> 2);
++    pkt->data[12] = (pkt->data[12] & 0x3F) | ((code & 0x03) << 6);
++    return true;
++}
++
++static void af_lavcdtsenc_process(struct mp_filter *f)
++{
++    struct priv *s = f->priv;
++
++    if (!mp_pin_in_needs_data(f->ppins[1]))
++        return;
++
++    bool err = true;
++    struct mp_aframe *out = NULL;
++    AVPacket *pkt = s->lavc_pkt;
++
++    while (1) {
++        if (s->lavc_actx && avcodec_is_open(s->lavc_actx)) {
++            int lavc_ret = avcodec_receive_packet(s->lavc_actx, pkt);
++            if (lavc_ret >= 0)
++                break;
++            if (lavc_ret != AVERROR(EAGAIN)) {
++                MP_FATAL(f, "DTS encode failed while receiving a packet.\n");
++                goto error;
++            }
++        }
++
++        struct mp_frame input = mp_pin_out_read(s->in_pin);
++        switch (input.type) {
++        case MP_FRAME_NONE:
++            goto done;
++        case MP_FRAME_EOF:
++            mp_pin_in_write(f->ppins[1], input);
++            goto done;
++        case MP_FRAME_AUDIO:
++            TA_FREEP(&s->in_frame);
++            s->in_frame = input.data;
++            if (mp_aframe_get_channels(s->in_frame) < s->opts->min_channel_num) {
++                // Leave mono/stereo material as PCM when minch requests it.
++                s->in_frame = NULL;
++                reset_encoder(s);
++                mp_pin_in_write(f->ppins[1], input);
++                goto done;
++            }
++            if (!mp_aframe_config_equals(s->in_frame, s->cur_format)) {
++                if (!reinit(f))
++                    goto error;
++            }
++            break;
++        default:
++            goto error;
++        }
++
++        AVFrame *frame = mp_frame_to_av(input, NULL);
++        if (!frame)
++            goto error;
++
++        int lavc_ret = avcodec_send_frame(s->lavc_actx, frame);
++        av_frame_free(&frame);
++        if (lavc_ret < 0 && lavc_ret != AVERROR(EAGAIN)) {
++            MP_FATAL(f, "DTS encode failed while sending a frame.\n");
++            goto error;
++        }
++    }
++
++    if (!s->in_frame)
++        goto error;
++
++    // A DTS type-I IEC 61937 burst has 2048 bytes, including its 8-byte
++    // preamble. Keep the encoder bitrate below the point where the frame
++    // would fill the entire burst and leave no room for that preamble.
++    if (pkt->size <= 0 || (pkt->size & 1) ||
++        pkt->size > DTS_BURST_SIZE - DTS_BURST_HEADER_SIZE) {
++        MP_FATAL(f, "DTS frame does not fit a 512-sample IEC 61937 burst (%d bytes).\n",
++                 pkt->size);
++        goto error;
++    }
++
++    if (!set_source_pcm_resolution(pkt, s->opts->pcmr)) {
++        MP_FATAL(f, "DTS encoder returned an invalid core header or PCMR setting.\n");
++        goto error;
++    }
++
++    out = mp_aframe_create();
++    if (!out)
++        goto error;
++    mp_aframe_set_format(out, AF_FORMAT_S_DTS);
++    mp_aframe_set_chmap(out, &(struct mp_chmap)MP_CHMAP_INIT_STEREO);
++    mp_aframe_set_rate(out, 48000);
++
++    if (mp_aframe_pool_allocate(s->out_pool, out, DTS_FRAME_SIZE) < 0)
++        goto error;
++
++    mp_aframe_copy_attributes(out, s->in_frame);
++
++    int sstride = mp_aframe_get_sstride(out);
++    if (sstride <= 0 || DTS_BURST_SIZE != DTS_FRAME_SIZE * sstride) {
++        MP_FATAL(f, "Unexpected mpv DTS output frame layout.\n");
++        goto error;
++    }
++
++    uint8_t **planes = mp_aframe_get_data_rw(out);
++    if (!planes)
++        goto error;
++
++    uint8_t *buf = (uint8_t *)planes[0];
++    AV_WL16(buf,     0xF872);                  // IEC 61937 Pa
++    AV_WL16(buf + 2, 0x4E1F);                  // IEC 61937 Pb
++    AV_WL16(buf + 4, 0x000B);                  // DTS type I (512 samples)
++    AV_WL16(buf + 6, pkt->size << 3);          // payload length in bits
++
++    memcpy(buf + DTS_BURST_HEADER_SIZE, pkt->data, pkt->size);
++    swap_16((uint16_t *)(buf + DTS_BURST_HEADER_SIZE), pkt->size / 2);
++    memset(buf + DTS_BURST_HEADER_SIZE + pkt->size, 0,
++           DTS_BURST_SIZE - DTS_BURST_HEADER_SIZE - pkt->size);
++
++    mp_aframe_set_size(out, DTS_FRAME_SIZE);
++    mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_AUDIO, out));
++    out = NULL;
++
++done:
++    err = false;
++    // fall through
++error:
++    av_packet_unref(pkt);
++    talloc_free(out);
++    if (err)
++        mp_filter_internal_mark_failed(f);
++}
++
++static const struct mp_filter_info af_lavcdtsenc_filter = {
++    .name = "lavcdtsenc",
++    .priv_size = sizeof(struct priv),
++    .process = af_lavcdtsenc_process,
++    .reset = af_lavcdtsenc_reset,
++    .destroy = af_lavcdtsenc_destroy,
++};
++
++static void add_chmaps_to_autoconv(struct mp_filter *f,
++                                   struct mp_autoconvert *conv,
++                                   const AVCodecContext *avctx)
++{
++    const AVChannelLayout *layouts;
++    int ret = mp_avcodec_get_supported_config(avctx, NULL,
++                                              AV_CODEC_CONFIG_CHANNEL_LAYOUT,
++                                              (const void **)&layouts);
++
++    for (int n = 0; ret >= 0 && layouts && layouts[n].nb_channels; n++) {
++        struct mp_chmap chmap = {0};
++
++        if (!mp_chmap_from_av_layout(&chmap, &layouts[n])) {
++            char layout[128] = {0};
++            MP_VERBOSE(f, "Skipping unsupported DTS channel layout: %s\n",
++                       av_channel_layout_describe(&layouts[n], layout,
++                                                  sizeof(layout)) < 0 ?
++                       "undefined" : layout);
++            continue;
++        }
++
++        if (mp_chmap_is_valid(&chmap))
++            mp_autoconvert_add_chmap(conv, &chmap);
++    }
++}
++
++static struct mp_filter *af_lavcdtsenc_create(struct mp_filter *parent,
++                                              void *options)
++{
++    struct mp_filter *f = mp_filter_create(parent, &af_lavcdtsenc_filter);
++    if (!f) {
++        talloc_free(options);
++        return NULL;
++    }
++
++    mp_filter_add_pin(f, MP_PIN_IN, "in");
++    mp_filter_add_pin(f, MP_PIN_OUT, "out");
++
++    struct priv *s = f->priv;
++    s->opts = talloc_steal(s, options);
++    s->cur_format = talloc_steal(s, mp_aframe_create());
++    s->out_pool = mp_aframe_pool_create(s);
++
++    s->lavc_acodec = avcodec_find_encoder_by_name("dca");
++    if (!s->lavc_acodec) {
++        MP_ERR(f, "DTS encoder 'dca' is unavailable in the linked FFmpeg build.\n");
++        goto error;
++    }
++
++    s->lavc_actx = avcodec_alloc_context3(s->lavc_acodec);
++    if (!s->lavc_actx) {
++        MP_ERR(f, "DTS encoder: couldn't allocate codec context.\n");
++        goto error;
++    }
++
++    s->lavc_pkt = av_packet_alloc();
++    if (!s->lavc_pkt)
++        goto error;
++
++    const AVChannelLayout *ch_layouts;
++    int ret_ch = mp_avcodec_get_supported_config(s->lavc_actx, s->lavc_acodec,
++                                                 AV_CODEC_CONFIG_CHANNEL_LAYOUT,
++                                                 (const void **)&ch_layouts);
++
++    const enum AVSampleFormat *sample_fmts;
++    int ret_fmt = mp_avcodec_get_supported_config(s->lavc_actx, s->lavc_acodec,
++                                                  AV_CODEC_CONFIG_SAMPLE_FORMAT,
++                                                  (const void **)&sample_fmts);
++
++    if (ret_ch < 0 || !ch_layouts || ret_fmt < 0 || !sample_fmts) {
++        MP_ERR(f, "DTS encoder doesn't report supported input formats.\n");
++        goto error;
++    }
++
++    struct mp_autoconvert *conv = mp_autoconvert_create(f);
++    if (!conv)
++        abort();
++
++    for (int n = 0; sample_fmts[n] != AV_SAMPLE_FMT_NONE; n++) {
++        int mpfmt = af_from_avformat(sample_fmts[n]);
++        if (mpfmt)
++            mp_autoconvert_add_afmt(conv, mpfmt);
++    }
++
++    add_chmaps_to_autoconv(f, conv, s->lavc_actx);
++    mp_autoconvert_add_srate(conv, 48000);
++    mp_pin_connect(conv->f->pins[0], f->ppins[0]);
++
++    struct mp_filter *fs = mp_fixed_aframe_size_create(f, DTS_FRAME_SIZE, true);
++    if (!fs)
++        abort();
++
++    mp_pin_connect(fs->pins[0], conv->f->pins[1]);
++    s->in_pin = fs->pins[1];
++
++    return f;
++
++error:
++    av_packet_free(&s->lavc_pkt);
++    avcodec_free_context(&s->lavc_actx);
++    talloc_free(f);
++    return NULL;
++}
++
++#define OPT_BASE_STRUCT struct f_opts
++
++const struct mp_user_filter_entry af_lavcdtsenc = {
++    .desc = {
++        .description = "runtime encode audio to DTS Core using libavcodec",
++        .name = "lavcdtsenc",
++        .priv_size = sizeof(OPT_BASE_STRUCT),
++        .priv_defaults = &(const OPT_BASE_STRUCT) {
++            .bit_rate = DTS_BD_CORE_ENCODER_BIT_RATE,
++            .pcmr = 24,
++            .min_channel_num = 3,
++        },
++        .options = (const struct m_option[]) {
++            {"bitrate", OPT_CHOICE(bit_rate,
++                {"768", 768000}, {"896", 896000}, {"1024", 1024000},
++                {"1152", 1152000}, {"1280", 1280000}, {"1344", 1344000},
++                {"1408", 1408000}, {"1411.2", 1411200}, {"1472", 1472000},
++                {"1536", DTS_BD_CORE_ENCODER_BIT_RATE})},
++            {"pcmr", OPT_CHOICE(pcmr, {"16", 16}, {"20", 20}, {"24", 24})},
++            {"minch", OPT_INT(min_channel_num), M_RANGE(1, 6)},
++            {0}
++        },
++    },
++    .create = af_lavcdtsenc_create,
++};
