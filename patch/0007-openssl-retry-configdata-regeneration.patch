@@ -1,0 +1,28 @@
+From a18fc86cb6e03f8161797d030b9241c9fc22a541 Mon Sep 17 00:00:00 2001
+From: Snn1452 <noreply@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 18:55:00 +0300
+Subject: [PATCH] openssl: rerun install after Makefile regeneration
+
+OpenSSL deliberately returns a failure after regenerating configdata.pm
+and tells the caller to run the same make command again.
+
+ExternalProject invokes install_sw only once, so honor OpenSSL's
+documented retry instruction when the source tree is newer than the
+cached generated Makefile.
+
+---
+ packages/openssl.cmake | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packages/openssl.cmake b/packages/openssl.cmake
+--- a/packages/openssl.cmake
++++ b/packages/openssl.cmake
+@@ -60,5 +60,5 @@ ExternalProject_Add(openssl
+         zlib
+     BUILD_COMMAND ${MAKE} build_sw
+-    INSTALL_COMMAND ${MAKE} install_sw
++    INSTALL_COMMAND ${EXEC} bash -c "'${EXEC} make -j${MAKEJOBS} install_sw || ${EXEC} make -j${MAKEJOBS} install_sw'"
+     LOG_DOWNLOAD 1 LOG_UPDATE 1 LOG_CONFIGURE 1 LOG_BUILD 1 LOG_INSTALL 1
+ )
+-- 
+2.52.0

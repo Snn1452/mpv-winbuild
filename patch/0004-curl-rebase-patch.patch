@@ -1,36 +1,47 @@
-From 47868589e8ae8e63945782360e939495311f862d Mon Sep 17 00:00:00 2001
-From: zhongfly <11155705+zhongfly@users.noreply.github.com>
-Date: Sat, 28 Nov 2026 01:58:29 +0800
-Subject: [PATCH] curl: rebase patch
+From 4e6f42e2e66c4d4c8dfdbf7a4f48e1d3 Mon Sep 17 00:00:00 2001
+From: Snn1452 <noreply@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 23:30:00 +0300
+Subject: [PATCH] curl: apply libssh SCP include idempotently
 
 ---
- packages/curl-0001-libssh-include-scp-declarations.patch | 5 +++--
- 1 file changed, 3 insertions(+), 2 deletions(-)
+ packages/curl-patch.sh | 17 +++++++++++++++++
+ packages/curl.cmake    |  2 +-
+ 2 files changed, 18 insertions(+), 1 deletion(-)
+ create mode 100644 packages/curl-patch.sh
 
-diff --git a/packages/curl-0001-libssh-include-scp-declarations.patch b/packages/curl-0001-libssh-include-scp-declarations.patch
-index c29e589..c43e8e2 100644
---- a/packages/curl-0001-libssh-include-scp-declarations.patch
-+++ b/packages/curl-0001-libssh-include-scp-declarations.patch
-@@ -1,4 +1,4 @@
--From b756f2a25360ed5c73d75a1feb4457ce95ad7ec9 Mon Sep 17 00:00:00 2001
-+From 7215f71f6ca7143bcf4dc0e2829482ff1b1bd6f8 Mon Sep 17 00:00:00 2001
- From: zhongfly <11155705+zhongfly@users.noreply.github.com>
- Date: Tue, 15 Sep 2026 15:10:55 +0000
- Subject: [PATCH] libssh: include SCP declarations
-@@ -8,7 +8,7 @@ Subject: [PATCH] libssh: include SCP declarations
-  1 file changed, 1 insertion(+)
- 
- diff --git a/lib/vssh/ssh.h b/lib/vssh/ssh.h
--index bc048659e4..4c97accdfc 100644
-+index d8129805df..01205bdc7c 100644
- --- a/lib/vssh/ssh.h
- +++ b/lib/vssh/ssh.h
- @@ -38,6 +38,7 @@ extern const struct Curl_protocol Curl_protocol_scp;
-@@ -21,3 +21,4 @@ index bc048659e4..4c97accdfc 100644
-  
- -- 
- 2.56.0
+diff --git a/packages/curl.cmake b/packages/curl.cmake
+--- a/packages/curl.cmake
++++ b/packages/curl.cmake
+@@ -14,7 +14,7 @@ ExternalProject_Add(curl
+     GIT_REPOSITORY https://github.com/curl/curl.git
+     SOURCE_DIR ${SOURCE_LOCATION}
+     GIT_CLONE_FLAGS "--filter=tree:0"
+     GIT_CLONE_POST_COMMAND "sparse-checkout set --no-cone /* !tests !docs"
+-    PATCH_COMMAND ${EXEC} git am --3way ${CMAKE_CURRENT_SOURCE_DIR}/curl-*.patch
++    PATCH_COMMAND ${EXEC} bash ${CMAKE_CURRENT_SOURCE_DIR}/curl-patch.sh
+     UPDATE_COMMAND ""
+     CONFIGURE_COMMAND ${EXEC} ${CMAKE_COMMAND} -H<SOURCE_DIR> -B<BINARY_DIR>
+diff --git a/packages/curl-patch.sh b/packages/curl-patch.sh
+new file mode 100644
+--- /dev/null
++++ b/packages/curl-patch.sh
+@@ -0,0 +1,17 @@
++#!/usr/bin/env bash
++set -euo pipefail
 +
++git am --abort >/dev/null 2>&1 || true
++
++header="lib/vssh/ssh.h"
++
++if grep -Fqx '#include <libssh/scp.h>' "$header"; then
++    exit 0
++fi
++
++if ! grep -Fqx '#include <libssh/libssh.h>' "$header"; then
++    printf 'Expected libssh header include was not found in %s\n' "$header" >&2
++    exit 1
++fi
++
++sed -i '/^#include <libssh\/libssh\.h>$/a #include <libssh/scp.h>' "$header"
 -- 
-2.56.1.windows.1
-
+2.52.0

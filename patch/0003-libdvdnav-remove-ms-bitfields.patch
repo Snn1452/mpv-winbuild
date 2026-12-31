@@ -1,7 +1,11 @@
-From c325aa3df6d1a4e3f8fba34e5efba4d6ba53f0e2 Mon Sep 17 00:00:00 2001
+From 4f88f5403c8bf6b1f3dcf1e9f42c8b631ca7e2b5 Mon Sep 17 00:00:00 2001
 From: Snn1452 <noreply@users.noreply.github.com>
-Date: Wed, 30 Dec 2026 06:10:00 +0300
-Subject: [PATCH] libdvdnav: apply context patch without three-way blob lookup
+Date: Wed, 30 Dec 2026 18:30:00 +0300
+Subject: [PATCH] libdvdnav: remove MinGW bitfield override without source patching
+
+The upstream meson.build context changes over time, so applying the
+old email patch with git am is brittle. Remove the compiler flag
+idempotently during the ExternalProject patch step instead.
 
 ---
  packages/libdvdnav.cmake | 2 +-
@@ -15,10 +19,9 @@ diff --git a/packages/libdvdnav.cmake b/packages/libdvdnav.cmake
      GIT_CLONE_FLAGS "--filter=tree:0"
      UPDATE_COMMAND ""
 -    PATCH_COMMAND ${EXEC} git am --3way ${CMAKE_CURRENT_SOURCE_DIR}/libdvdnav-*.patch
-+    PATCH_COMMAND ${EXEC} git am ${CMAKE_CURRENT_SOURCE_DIR}/libdvdnav-*.patch
++    PATCH_COMMAND ${EXEC} sed -i "/-mno-ms-bitfields/d" <SOURCE_DIR>/meson.build
      CONFIGURE_COMMAND ${EXEC} CONF=1 meson setup <BINARY_DIR> <SOURCE_DIR>
          --prefix=${MINGW_INSTALL_PREFIX}
          --libdir=${MINGW_INSTALL_PREFIX}/lib
-
 -- 
-2.52.0.windows.1
+2.52.0

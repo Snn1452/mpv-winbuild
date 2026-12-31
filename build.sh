@@ -24,11 +24,14 @@ main() {
         package "64"
         package "64-v3"
         package "aarch64"
-    else [ "$target" == "all" ];
+    elif [ "$target" == "all" ]; then
         package "32"
         package "64"
         package "64-v3"
         package "aarch64"
+    else
+        printf 'Unsupported build target: %s\\n' "$target" >&2
+        return 1
     fi
     rm -rf ./release/mpv-packaging-master
 }
@@ -63,20 +66,41 @@ build() {
     fi
     cmake -Wno-dev --fresh -DTARGET_ARCH=$arch-w64-mingw32 $gcc_arch -DCOMPILER_TOOLCHAIN=$compiler "${clang_option[@]}" $extra_option -DENABLE_CCACHE=ON -DSINGLE_SOURCE_LOCATION=$srcdir -DRUSTUP_LOCATION=$buildroot/install_rustup -G Ninja -H$gitdir -B$buildroot/build$bit
 
+    # Cached source checkouts keep their original remote; update MuJS before Ninja runs its forced Git update.
+    local mujs_source="$srcdir/mujs"
+    local mujs_repository="https://github.com/ArtifexSoftware/mujs.git"
+    if git -C "$mujs_source" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        if git -C "$mujs_source" remote get-url origin >/dev/null 2>&1; then
+            git -C "$mujs_source" remote set-url origin "$mujs_repository"
+        else
+            git -C "$mujs_source" remote add origin "$mujs_repository"
+        fi
+        git -C "$mujs_source" config http.version HTTP/1.1
+        echo "MuJS source remote: $(git -C "$mujs_source" remote get-url origin)"
+    fi
+
     if ! ninja -C "$buildroot/build$bit" download; then
         echo "Dependency download failed; retrying once..." >&2
         ninja -C "$buildroot/build$bit" download
     fi
 
-    if [ "$compiler" == "gcc" ] && [ ! -f "$buildroot/build$bit/install/bin/cross-gcc" ]; then
-        ninja -C $buildroot/build$bit gcc && rm -rf $buildroot/build$bit/toolchain
-    elif [ "$compiler" == "clang" ] && [ ! "$(ls -A $clang_root/bin/clang)" ]; then
-        ninja -C $buildroot/build$bit llvm && ninja -C $buildroot/build$bit llvm-clang
+    if [ "$compiler" == "gcc" ]; then
+        local cross_gcc="$buildroot/build$bit/install/bin/cross-gcc"
+        if [[ ! -x "$cross_gcc" ]] || ! "$cross_gcc" --version >/dev/null 2>&1; then
+            ninja -C "$buildroot/build$bit" gcc
+            rm -rf "$buildroot/build$bit/toolchain"
+        fi
+    elif [ "$compiler" == "clang" ]; then
+        local clang_bin="$clang_root/bin/clang"
+        if [[ ! -x "$clang_bin" ]] || ! "$clang_bin" --version >/dev/null 2>&1; then
+            ninja -C "$buildroot/build$bit" llvm && ninja -C "$buildroot/build$bit" llvm-clang
+        fi
     fi
 
-    if [[ ! "$(ls -A $buildroot/install_rustup/.cargo/bin)" ]]; then
-        ninja -C $buildroot/build$bit rustup-fullclean
-        ninja -C $buildroot/build$bit rustup
+    local cargo_bin="$buildroot/install_rustup/.cargo/bin/cargo"
+    if [[ ! -x "$cargo_bin" ]] || ! "$cargo_bin" --version >/dev/null 2>&1; then
+        ninja -C "$buildroot/build$bit" rustup-fullclean
+        ninja -C "$buildroot/build$bit" rustup
     fi
     ninja -C $buildroot/build$bit update
     ninja -C $buildroot/build$bit mpv-fullclean

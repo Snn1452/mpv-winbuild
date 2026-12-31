@@ -14,7 +14,7 @@ Every commit pushed to `main` automatically starts a build. You can also start o
 
 At the start of each run, the workflow resolves the current `master` commit from the official [mpv-player/mpv](https://github.com/mpv-player/mpv) repository. It records the full SHA and uses that same immutable commit for the DTS patch preflight, source checkout, CMake build, summary, and release notes. **You do not need to enter or update a SHA.**
 
-The defaults are **64bit-v3** and **clang**. Leave **Publish a release** disabled for a test build, or enable it to publish the resulting packages.
+The defaults are **64bit-v3** and **clang**. Every successful build automatically publishes or updates the GitHub Release, whether it was started by a push to `main` or manually. There is no separate release switch.
 
 The DTS patch and Windows build recipe are maintained in this repository. No separate mpv fork needs to be kept in sync. The workflow checks the DTS patch, the toolchain source preparation and all toolchain patches before restoring large build caches; if any check fails, it stops before compilation.
 
@@ -84,7 +84,7 @@ same as [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake/blob/master/
     -   libzvbi [![libzvbi](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2Fzapping-vbi%2Fzvbi%2Fmain&cacheSeconds=1800)](https://github.com/zapping-vbi/zvbi)
     -   luajit [![luajit](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2Fopenresty%2Fluajit2%2Fv2.1-agentzh&cacheSeconds=1800)](https://github.com/openresty/luajit2)
     -   mpv [![mpv](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2Fmpv-player%2Fmpv&cacheSeconds=1800)](https://github.com/mpv-player/mpv)
-    -   mujs [![mujs](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fcodeberg%2Fccxvii%2Fmujs&cacheSeconds=1800)](https://codeberg.org/ccxvii/mujs)
+    -   mujs [![mujs](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2FArtifexSoftware%2Fmujs&cacheSeconds=1800)](https://github.com/ArtifexSoftware/mujs)
     -   nvcodec-headers [![nvcodec-headers](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2FFFmpeg%2Fnv-codec-headers&cacheSeconds=1800)](https://git.videolan.org/?p=ffmpeg/nv-codec-headers.git)
     -   ogg [![ogg](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2Fxiph%2Fogg&cacheSeconds=1800)](https://github.com/xiph/ogg)
     -   openal-soft [![openal-soft](https://img.shields.io/endpoint?url=https%3A%2F%2Flatest-commit-badgen.vercel.app%2Fgithub%2Fkcat%2Fopenal-soft&cacheSeconds=1800)](https://github.com/kcat/openal-soft)

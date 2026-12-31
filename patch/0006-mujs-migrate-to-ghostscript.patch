@@ -1,0 +1,29 @@
+From 2a6df0f84f5c4d58a96f9a2f770fc43e3a982e41 Mon Sep 17 00:00:00 2001
+From: Snn1452 <noreply@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 17:00:00 +0300
+Subject: [PATCH] mujs: follow the official Ghostscript source repository
+
+MuJS moved from Codeberg to the official ArtifexSoftware GitHub repository.
+Use the current upstream URL instead of the stale Codeberg location.
+
+Keep the toolchain's partial-clone mode and force HTTP/1.1 for the clone.
+
+---
+ packages/mujs.cmake | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/packages/mujs.cmake b/packages/mujs.cmake
+--- a/packages/mujs.cmake
++++ b/packages/mujs.cmake
+@@ -11,6 +11,7 @@ ExternalProject_Add(mujs
+-    GIT_REPOSITORY https://codeberg.org/ccxvii/mujs.git
++    GIT_REPOSITORY https://github.com/ArtifexSoftware/mujs.git
+     SOURCE_DIR ${SOURCE_LOCATION}
+-    GIT_CLONE_FLAGS "--filter=tree:0"
++    GIT_CLONE_FLAGS "--filter=tree:0"
++    GIT_CONFIG http.version=HTTP/1.1
+     PATCH_COMMAND ${EXEC} git am --3way ${CMAKE_CURRENT_SOURCE_DIR}/mujs-*.patch
+     UPDATE_COMMAND ""
+     CONFIGURE_COMMAND ""
+-- 
+2.52.0
