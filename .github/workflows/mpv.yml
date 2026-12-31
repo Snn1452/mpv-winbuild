@@ -592,7 +592,7 @@ jobs:
                 if (files.length === 0) return "";
                 const fileName = path.basename(files[0]);
                 const description = packageName === "mpv-dev" ? "libmpv development package" : tips[arch];
-                return `[${fileName}](https://github.com/${{github.repository}}/releases/download/${{ env.tag_name }}/${fileName}): ${description}\\n`;
+                return `[${fileName}](https://github.com/${{github.repository}}/releases/download/${{ env.tag_name }}/${fileName}): ${description}\n`;
               }));
               return links.join("");
             }

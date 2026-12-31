@@ -30,7 +30,7 @@ main() {
         package "64-v3"
         package "aarch64"
     else
-        printf 'Unsupported build target: %s\\n' "$target" >&2
+        printf 'Unsupported build target: %s\n' "$target" >&2
         return 1
     fi
     rm -rf ./release/mpv-packaging-master
